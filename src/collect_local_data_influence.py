@@ -1,3 +1,4 @@
+from collections import defaultdict
 from pathlib import Path
 import argparse
 import random
@@ -9,14 +10,14 @@ import numpy as np
 import torch
 import yaml
 from accelerate import Accelerator
-from datasets import Dataset, load_from_disk
+from accelerate.utils import DummyOptim
+from datasets import Dataset, load_from_disk, load_dataset
 from torch.optim import AdamW
 from torch.utils.data import DataLoader
 from tqdm import tqdm
 from transformers import AutoModelForCausalLM, AutoTokenizer, set_seed
 
 from utils import PartialMaskTokenizer, reformat_to_chat
-
 
 def get_dataloaders(
     accelerator: Accelerator,
@@ -33,7 +34,16 @@ def get_dataloaders(
     tokenizer = partialMaskTokenizer.tokenizer
 
     # get train_dataloader
-    raw_train_dataset = load_from_disk(train_args["data_path"])
+    # raw_train_dataset = load_from_disk(train_args["data_path"])
+    raw_train_dataset = load_dataset(
+            'json',
+            'default',
+            data_dir=train_args["data_path"],
+            split='test',
+            cache_dir=os.environ["HF_HOME"],
+            revision='main',
+            num_proc=os.cpu_count(),
+        )
     train_dataset = Dataset.from_dict(
         {
             "instruction": [
@@ -171,7 +181,8 @@ def collect_local_data_influence(config: Dict[str, any]) -> None:
         device_map="cpu",
         cache_dir=os.environ["HF_HOME"],
     )
-    model = accelerator.prepare(raw_model)
+    optimizer = AdamW(params=raw_model.parameters())
+    model, optimizer = accelerator.prepare(raw_model, optimizer)
 
     train_args, eval_args, tokenizer_path = (
         config["train_args"],
@@ -181,10 +192,9 @@ def collect_local_data_influence(config: Dict[str, any]) -> None:
     train_dataloader, eval_dataloader, raw_train_dataset = get_dataloaders(
         accelerator, train_args, eval_args, tokenizer_path
     )
-    optimizer = AdamW(params=model.parameters())
 
-    optimizer, train_dataloader, eval_dataloader = accelerator.prepare(
-        optimizer, train_dataloader, eval_dataloader
+    train_dataloader, eval_dataloader = accelerator.prepare(
+        train_dataloader, eval_dataloader
     )
 
     accelerator.load_state(config["warm_up_path"])
@@ -234,6 +244,7 @@ def collect_local_data_influence(config: Dict[str, any]) -> None:
         #     f"Epoch {epoch}, Step {step}, Loss on {accelerator.device}: {loss}"
         # )
         score_list.append(loss)
+        optimizer.state = defaultdict(dict)
         accelerator.load_state(config["warm_up_path"])
         t2 = datetime.now()
         accelerator.print(f"time taken: {(t2 - t1).total_seconds()}")
