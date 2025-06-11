@@ -35,11 +35,19 @@ def get_dataloaders(
 
     # get train_dataloader
     # raw_train_dataset = load_from_disk(train_args["data_path"])
+    # raw_train_dataset = load_dataset(
+    #         'json',
+    #         'default',
+    #         data_dir=train_args["data_path"],
+    #         split='test',
+    #         cache_dir=os.environ["HF_HOME"],
+    #         revision='main',
+    #         num_proc=os.cpu_count(),
+    #     )
     raw_train_dataset = load_dataset(
             'json',
-            'default',
-            data_dir=train_args["data_path"],
-            split='test',
+            data_files=train_args["data_path"],
+            split='train',
             cache_dir=os.environ["HF_HOME"],
             revision='main',
             num_proc=os.cpu_count(),
@@ -48,12 +56,12 @@ def get_dataloaders(
         {
             "instruction": [
                 ins
-                for ins in raw_train_dataset["instruction"]
+                for ins in raw_train_dataset["prompt"]
                 for _ in range(train_args["num_gpus"])
             ],
             "response": [
                 res
-                for res in raw_train_dataset["response"]
+                for res in raw_train_dataset["output"]
                 for _ in range(train_args["num_gpus"])
             ],
         }
@@ -83,32 +91,37 @@ def get_dataloaders(
 
     train_dataloader = DataLoader(tokenized_train_dataset, batch_size=1, shuffle=False)
 
-    # get eval dataloader
-    eval_dataset = load_from_disk(eval_args["eval_dataset_path"])
-    eval_dataset = eval_dataset.shuffle(seed=42).select(range(eval_args["eval_nums"]))
-    # accelerator.print("size of eval dataset: ", len(eval_dataset))
-    # accelerator.print("batch size of eval: ", eval_args["batch_size"])
-    eval_dataset = Dataset.from_dict(
-        {
-            "messages": reformat_to_chat(
-                input=eval_dataset["instruction"], output=eval_dataset["response"]
+    # get eval dataloaders
+    eval_dataloaders = {}
+    for eval_name, eval_path_split in eval_args["eval_dataset_paths"].items():
+        # eval_dataset = load_from_disk(eval_path)
+        eval_dataset = load_dataset(
+            eval_path_split["path"],
+            name=eval_path_split["name"] if "name" in eval_path_split else None,
+            split=eval_path_split["split"]
+        )
+        eval_dataset = eval_dataset.shuffle(seed=42).select(range(min(eval_args["eval_nums"], len(eval_dataset))))
+        eval_dataset = Dataset.from_dict(
+            {
+                "messages": reformat_to_chat(
+                    input=eval_dataset[eval_path_split["instruction_col"]], output=eval_dataset[eval_path_split["response_col"]]
+                )
+            }
+        )
+        with accelerator.main_process_first():
+            tokenized_eval_dataset = eval_dataset.map(
+                partialMaskTokenizer.preprocess,
+                fn_kwargs={"mask_inputs": True, "add_generation_prompt": False},
+                batched=True,
             )
-        }
-    )
-    with accelerator.main_process_first():
-        tokenized_eval_dataset = eval_dataset.map(
-            partialMaskTokenizer.preprocess,
-            fn_kwargs={"mask_inputs": True, "add_generation_prompt": False},
-            batched=True,
+
+        tokenized_eval_dataset.set_format("torch")
+
+        eval_dataloaders[eval_name] = DataLoader(
+            tokenized_eval_dataset, batch_size=eval_args["batch_size"], shuffle=False
         )
 
-    tokenized_eval_dataset.set_format("torch")
-
-    eval_dataloader = DataLoader(
-        tokenized_eval_dataset, batch_size=eval_args["batch_size"], shuffle=False
-    )
-
-    return train_dataloader, eval_dataloader, raw_train_dataset
+    return train_dataloader, eval_dataloaders, raw_train_dataset
 
 
 def one_step_train(
@@ -116,10 +129,10 @@ def one_step_train(
     optimizer: AdamW,
     accelerator: Accelerator,
     data_encodings: Dict[str, torch.Tensor],
-    eval_dataloader: DataLoader,
+    eval_dataloaders: Dict[str, DataLoader],
     step: int,
-    avg_loss_before: float,
-) -> float:
+    avg_loss_before: Dict[str, float],
+) -> Dict[str, float]:
     model.train()
     optimizer.zero_grad()
     data_encodings = {
@@ -141,29 +154,31 @@ def one_step_train(
     # eval
     model.eval()
     total_loss = 0
-    for index, batch in tqdm(
-        enumerate(eval_dataloader),
-        total=len(eval_dataloader),
-        desc="Evaluating",
-        disable=not accelerator.is_local_main_process,
-    ):
-        batch = {
-            k: v.unsqueeze(0) if v.ndim == 1 else v
-            for k, v in batch.items()
-            if k in ["input_ids", "attention_mask", "labels"]
-        }
-        with torch.no_grad():
-            outputs = model(**batch)
-        loss = outputs.loss
-        loss = accelerator.gather(loss).mean()
-        total_loss += loss.item()
-    avg_loss_after = total_loss / len(eval_dataloader)
-    accelerator.print(f"eval loss after one step train: {avg_loss_after}")
-    accelerator.print(f"eval loss diff: {avg_loss_after - avg_loss_before}")
+    avg_loss_after = {}
+    for eval_name, eval_dataloader in eval_dataloaders.items():
+        for index, batch in tqdm(
+            enumerate(eval_dataloader),
+            total=len(eval_dataloader),
+            desc=f"Evaluating {eval_name}",
+            disable=not accelerator.is_local_main_process,
+        ):
+            batch = {
+                k: v.unsqueeze(0) if v.ndim == 1 else v
+                for k, v in batch.items()
+                if k in ["input_ids", "attention_mask", "labels"]
+            }
+            with torch.no_grad():
+                outputs = model(**batch)
+            loss = outputs.loss
+            loss = accelerator.gather(loss).mean()
+            total_loss += loss.item()
+        avg_loss_after[eval_name] = total_loss / len(eval_dataloader)
+        accelerator.print(f"eval loss after one step train for {eval_name}: {avg_loss_after[eval_name]}")
+        accelerator.print(f"eval loss diff for {eval_name}: {avg_loss_after[eval_name] - avg_loss_before[eval_name]}")
     return avg_loss_after
 
 
-def collect_local_data_influence(config: Dict[str, any]) -> None:
+def collect_local_data_influence(config: Dict[str, any], part_id: int) -> None:
     set_seed(42)
     torch.manual_seed(42)
     random.seed(42)
@@ -181,7 +196,7 @@ def collect_local_data_influence(config: Dict[str, any]) -> None:
         device_map="cpu",
         cache_dir=os.environ["HF_HOME"],
     )
-    optimizer = AdamW(params=raw_model.parameters())
+    optimizer = AdamW(params=raw_model.parameters(), lr=float(config["train_args"]["lr"]))
     model, optimizer = accelerator.prepare(raw_model, optimizer)
 
     train_args, eval_args, tokenizer_path = (
@@ -189,46 +204,75 @@ def collect_local_data_influence(config: Dict[str, any]) -> None:
         config["eval_args"],
         config["model_name_or_path"],
     )
-    train_dataloader, eval_dataloader, raw_train_dataset = get_dataloaders(
+    train_dataloader, eval_dataloaders, raw_train_dataset = get_dataloaders(
         accelerator, train_args, eval_args, tokenizer_path
     )
 
-    train_dataloader, eval_dataloader = accelerator.prepare(
-        train_dataloader, eval_dataloader
+    train_dataloader = accelerator.prepare(
+        train_dataloader
     )
+
+    for eval_name, eval_dataloader in eval_dataloaders.items():
+        eval_dataloaders[eval_name] = accelerator.prepare(
+            eval_dataloader
+        )
+    
 
     accelerator.load_state(config["warm_up_path"])
 
     # obtain baseline reference loss
     model.eval()
-    total_loss = 0
-    for index, batch in tqdm(
-        enumerate(eval_dataloader),
-        total=len(eval_dataloader),
-        desc="Evaluating",
-        disable=not accelerator.is_local_main_process,
-    ):
-        batch = {
-            k: v.unsqueeze(0) if v.ndim == 1 else v
-            for k, v in batch.items()
-            if k in ["input_ids", "attention_mask", "labels"]
-        }
-        with torch.no_grad():
-            outputs = model(**batch)
-        loss = outputs.loss
-        loss = accelerator.gather(loss).mean()
-        total_loss += loss.item()
-    avg_loss_before = total_loss / len(eval_dataloader)
-    accelerator.print(f"baseline reference loss: {avg_loss_before}")
-    # Write the baseline reference loss to a file
-    baseline_ref_loss_path = os.path.join(
-        Path(config["train_args"]["data_path"]).parent, "baseline_ref_loss.txt"
-    )
-    print(f"baseline reference loss path: {baseline_ref_loss_path}")
-    with open(baseline_ref_loss_path, "w") as f:
-        f.write(f"{avg_loss_before}")
+    avg_loss_before = {}
+    for eval_name, eval_dataloader in eval_dataloaders.items():
+        total_loss = 0
+        avg_loss_before[eval_name] = 0
+        for index, batch in tqdm(
+            enumerate(eval_dataloader),
+            total=len(eval_dataloader),
+            desc=f"Evaluating {eval_name}",
+            disable=not accelerator.is_local_main_process,
+        ):
+            batch = {
+                k: v.unsqueeze(0) if v.ndim == 1 else v
+                for k, v in batch.items()
+                if k in ["input_ids", "attention_mask", "labels"]
+            }
+            with torch.no_grad():
+                outputs = model(**batch)
+            loss = outputs.loss
+            loss = accelerator.gather(loss).mean()
+            total_loss += loss.item()
+        avg_loss_before[eval_name] = total_loss / len(eval_dataloader)
+        accelerator.print(f"baseline reference loss for {eval_name}: {avg_loss_before[eval_name]}")
+        # Write the baseline reference loss to a file
+        baseline_ref_loss_path = os.path.join(
+            Path(config["train_args"]["data_path"]).parent, f"baseline_ref_loss_{part_id:04d}_{eval_name}.txt"
+        )
+        os.makedirs(Path(baseline_ref_loss_path).parent, exist_ok=True)
+        print(f"baseline reference loss path for {eval_name}: {baseline_ref_loss_path}")
+        
+        with open(baseline_ref_loss_path, "w") as f:
+            f.write(f"{avg_loss_before[eval_name]}")
+    
+    # release torch memory
+    del loss, outputs, batch, total_loss
+    torch.cuda.empty_cache()
 
-    score_list = []
+    loss_paths = {}
+    for eval_name in eval_dataloaders.keys():
+        loss_paths[eval_name] = os.path.join(
+            Path(config["train_args"]["data_path"]).parent, f"loss_{part_id:04d}_{eval_name}.txt"
+        )
+        os.makedirs(Path(loss_paths[eval_name]).parent, exist_ok=True)
+
+    @accelerator.on_main_process
+    def write_loss_to_file(loss_paths: Dict[str, str], loss: Dict[str, float]):
+        for eval_name, loss_value in loss.items():
+            with open(loss_paths[eval_name], "a") as f:
+                f.write(f"{loss_value}\n")
+                f.flush()
+
+    score_list = defaultdict(list)
     for step, batch in tqdm(
         enumerate(train_dataloader),
         total=len(train_dataloader),
@@ -238,18 +282,21 @@ def collect_local_data_influence(config: Dict[str, any]) -> None:
         accelerator.print(f"..........train batch: {step}...........")
         t1 = datetime.now()
         loss = one_step_train(
-            model, optimizer, accelerator, batch, eval_dataloader, step, avg_loss_before
+            model, optimizer, accelerator, batch, eval_dataloaders, step, avg_loss_before
         )
         # accelerator.print(
         #     f"Epoch {epoch}, Step {step}, Loss on {accelerator.device}: {loss}"
         # )
-        score_list.append(loss)
+        write_loss_to_file(loss_paths, loss)
+        for eval_name, loss_value in loss.items():
+            score_list[eval_name].append(loss_value)
+        accelerator.print(f"score_list: {score_list}")
         optimizer.state = defaultdict(dict)
         accelerator.load_state(config["warm_up_path"])
         t2 = datetime.now()
         accelerator.print(f"time taken: {(t2 - t1).total_seconds()}")
     # print(score_list)
-    raw_train_dataset = raw_train_dataset.add_column("scores", score_list)
+    raw_train_dataset = raw_train_dataset.add_columns(score_list)
     raw_train_dataset.save_to_disk(config["scores_dataset_path"])
     accelerator.end_training()
 
@@ -257,7 +304,10 @@ def collect_local_data_influence(config: Dict[str, any]) -> None:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--config_file", type=str)
+    parser.add_argument("--part_id", type=int)
     args = parser.parse_args()
     with open(args.config_file, "r") as config_f:
         config = yaml.safe_load(config_f)
-        collect_local_data_influence(config)
+        config["train_args"]["data_path"] = os.path.join(config["train_args"]["data_path"], f"part_{args.part_id:04d}.jsonl")
+        config["scores_dataset_path"] = os.path.join(config["scores_dataset_path"], f"part_results_{args.part_id:04d}")
+        collect_local_data_influence(config, args.part_id)

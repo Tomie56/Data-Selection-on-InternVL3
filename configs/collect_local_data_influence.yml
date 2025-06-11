@@ -1,0 +1,33 @@
+# The student model without warmup; i.e. a repo name on huggingface (TinyLlama/TinyLlama_v1.1)
+model_name_or_path: /mnt/lustre/magpie/Qwen/Qwen3-8B
+# The warmup student model checkpoint path
+warm_up_path: /mnt/lustre/ryh_projects/Montessori-Instruct/Qwen3-8B-fsdp2-1e-4
+train_args:
+  # probing dataset path; we only calculate the local data influence on this dataset
+  data_path: /mnt/lustre/data/OpenCodeInstruct
+  num_gpus: 2
+  lr: 1e-4
+eval_args:
+  # the default reference dataset path used in Montessori-Instruct; you can also specify your own reference dataset path
+  eval_dataset_paths:
+    bigcode/bigcodebench:
+        path: bigcode/bigcodebench
+        split: v0.1.4
+        instruction_col: instruct_prompt
+        response_col: canonical_solution
+    openai/openai_humaneval:
+        path: openai/openai_humaneval
+        split: test
+        instruction_col: prompt
+        response_col: canonical_solution
+    mbpp:
+        path: mbpp
+        name: sanitized
+        split: test
+        instruction_col: prompt
+        response_col: code
+  # the number of samples in the reference dataset
+  eval_nums: 256
+  batch_size: 8
+# after collecting the local data influence, we save them as a new column in the probing dataset and rename it as score_dataset; this is the path to save the score_dataset
+scores_dataset_path: /mnt/lustre/data/OpenCodeInstruct
