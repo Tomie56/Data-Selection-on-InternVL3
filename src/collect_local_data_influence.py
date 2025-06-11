@@ -217,8 +217,9 @@ def collect_local_data_influence(config: Dict[str, any], part_id: int) -> None:
             eval_dataloader
         )
     
-
-    accelerator.load_state(config["warm_up_path"])
+    pre_loaded_fsdp_shard_state_dict = {"model": None}
+    accelerator.load_state(config["warm_up_path"], pre_loaded_fsdp_shard_state_dict=pre_loaded_fsdp_shard_state_dict)
+    print(f"pre_loaded_fsdp_shard_state_dict: {pre_loaded_fsdp_shard_state_dict}")
 
     # obtain baseline reference loss
     model.eval()
@@ -246,7 +247,7 @@ def collect_local_data_influence(config: Dict[str, any], part_id: int) -> None:
         accelerator.print(f"baseline reference loss for {eval_name}: {avg_loss_before[eval_name]}")
         # Write the baseline reference loss to a file
         baseline_ref_loss_path = os.path.join(
-            Path(config["train_args"]["data_path"]).parent, f"baseline_ref_loss_{part_id:04d}_{eval_name}.txt"
+            Path(config["train_args"]["data_path"]).parent, f"baseline_ref_loss_{part_id:04d}_{eval_name}_{datetime.now().strftime('%Y-%m-%d')}.txt"
         )
         os.makedirs(Path(baseline_ref_loss_path).parent, exist_ok=True)
         print(f"baseline reference loss path for {eval_name}: {baseline_ref_loss_path}")
@@ -261,7 +262,7 @@ def collect_local_data_influence(config: Dict[str, any], part_id: int) -> None:
     loss_paths = {}
     for eval_name in eval_dataloaders.keys():
         loss_paths[eval_name] = os.path.join(
-            Path(config["train_args"]["data_path"]).parent, f"loss_{part_id:04d}_{eval_name}.txt"
+            Path(config["train_args"]["data_path"]).parent, f"loss_{part_id:04d}_{eval_name}_{datetime.now().strftime('%Y-%m-%d')}.txt"
         )
         os.makedirs(Path(loss_paths[eval_name]).parent, exist_ok=True)
 
@@ -290,9 +291,9 @@ def collect_local_data_influence(config: Dict[str, any], part_id: int) -> None:
         write_loss_to_file(loss_paths, loss)
         for eval_name, loss_value in loss.items():
             score_list[eval_name].append(loss_value)
-        accelerator.print(f"score_list: {score_list}")
+        # accelerator.print(f"score_list: {score_list}")
         optimizer.state = defaultdict(dict)
-        accelerator.load_state(config["warm_up_path"])
+        accelerator.load_state(config["warm_up_path"], pre_loaded_fsdp_shard_state_dict=pre_loaded_fsdp_shard_state_dict)
         t2 = datetime.now()
         accelerator.print(f"time taken: {(t2 - t1).total_seconds()}")
     # print(score_list)
@@ -309,5 +310,5 @@ if __name__ == "__main__":
     with open(args.config_file, "r") as config_f:
         config = yaml.safe_load(config_f)
         config["train_args"]["data_path"] = os.path.join(config["train_args"]["data_path"], f"part_{args.part_id:04d}.jsonl")
-        config["scores_dataset_path"] = os.path.join(config["scores_dataset_path"], f"part_results_{args.part_id:04d}")
+        config["scores_dataset_path"] = os.path.join(config["scores_dataset_path"], f"part_results_{args.part_id:04d}_{datetime.now().strftime('%Y-%m-%d')}")
         collect_local_data_influence(config, args.part_id)
