@@ -1,0 +1,12 @@
+bigcodebench.generate \
+    --model /mnt/lustre/magpie/Qwen/Qwen3-8B \
+    --split instruct \
+    --subset full \
+    --bs 20 \
+    --temperature 0.0 \
+    --n_samples 1 \
+    --resume \
+    --backend openai \
+    --tp 1 \
+    --trust_remote_code \
+    --base_url http://127.0.0.1:8001/v1

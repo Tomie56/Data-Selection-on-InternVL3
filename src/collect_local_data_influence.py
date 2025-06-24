@@ -297,8 +297,9 @@ def collect_local_data_influence(config: Dict[str, any], part_id: int) -> None:
         t2 = datetime.now()
         accelerator.print(f"time taken: {(t2 - t1).total_seconds()}")
     # print(score_list)
-    raw_train_dataset = raw_train_dataset.add_columns(score_list)
-    raw_train_dataset.save_to_disk(config["scores_dataset_path"])
+    for eval_name, score_list_value in score_list.items():
+        raw_train_dataset = raw_train_dataset.add_column(eval_name, score_list_value)
+    raw_train_dataset.to_json(config["scores_dataset_path"], lines=True, orient="records", force_ascii=False)
     accelerator.end_training()
 
 
@@ -310,5 +311,5 @@ if __name__ == "__main__":
     with open(args.config_file, "r") as config_f:
         config = yaml.safe_load(config_f)
         config["train_args"]["data_path"] = os.path.join(config["train_args"]["data_path"], f"part_{args.part_id:04d}.jsonl")
-        config["scores_dataset_path"] = os.path.join(config["scores_dataset_path"], f"part_results_{args.part_id:04d}_{datetime.now().strftime('%Y-%m-%d')}")
+        config["scores_dataset_path"] = os.path.join(config["scores_dataset_path"], f"part_{args.part_id:04d}_results_{datetime.now().strftime('%Y-%m-%d')}.jsonl")
         collect_local_data_influence(config, args.part_id)

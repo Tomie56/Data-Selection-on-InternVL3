@@ -34,6 +34,7 @@ def setup_model_and_tokenizer(
         config["model"]["name"],
         trust_remote_code=True,
         cache_dir=os.environ["HF_HOME"],  # FIXME:
+        padding_side="left"
     )
     partialMaskTokenizer = PartialMaskTokenizer(
         tokenizer, max_length=config["data"]["max_length"]
@@ -54,11 +55,21 @@ def setup_model_and_tokenizer(
 def prepare_dataset(
     config: Dict[str, Any], partialMaskTokenizer: PartialMaskTokenizer
 ) -> tuple[Dataset, Dataset]:
-    dataset = load_from_disk(config["data"]["name"])
+    # dataset = load_from_disk(config["data"]["name"])
+    from datasets import load_dataset
+    dataset = load_dataset(
+            'json',
+            'default',
+            data_files=config["data"]["name"],
+            split='train',
+            cache_dir=os.environ["HF_HOME"],
+            revision='main',
+            num_proc=os.cpu_count(),
+        )
     dataset = Dataset.from_dict(
         {
             "messages": reformat_to_chat(
-                input=dataset["instruction"], output=dataset["response"]
+                input=dataset["prompt"], output=dataset["output"]
             )
         }
     )
@@ -99,7 +110,7 @@ def create_sft_config(config: Dict[str, Any], total_steps: int) -> SFTConfig:
         output_dir=config["model"]["output_dir"],
         num_train_epochs=config["training"]["num_epochs"],
         gradient_accumulation_steps=config["training"]["gradient_accumulation_steps"],
-        evaluation_strategy=config["training"]["eval_strategy"],
+        eval_strategy=config["training"]["eval_strategy"],
         eval_steps=config["training"]["eval_steps"],
         save_strategy=config["training"]["save_strategy"],
         save_steps=config["training"]["save_steps"],

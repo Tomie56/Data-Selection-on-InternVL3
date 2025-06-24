@@ -7,3 +7,10 @@ configs/ddp.yml
 configs/fsdp.yml
 
 eval/
+data/reference_dataset/alpaca_eval_gpt4_1106_preview/cache-ad094152d3120192.arrow
+Qwen3-8B-fsdp2/*
+Qwen3-8B-fsdp2-1e-4/*
+Qwen3-8B-fsdp2-1e-4-full-state-dict/*
+src/__pycache__/
+models/
+bcb_results/

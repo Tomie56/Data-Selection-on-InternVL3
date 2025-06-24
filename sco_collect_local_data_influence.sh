@@ -1,9 +1,9 @@
-for i in {2..500}
+for i in {501..2000}
 do
     workspace_name=novatrain
     aec2_name=novatrain-h100-cluster02
     job_name=qwen3-8b-collect-local-data-influence-${i}
-    container_image_url=registry.cn-sh-01.sensecore.cn/novatrain_ccr/app-26aa6156d4374fdfb168438a8a064747-67b65b6d66-kcs9x:ryh-job-20250610074100
+    container_image_url=registry.cn-sh-01.sensecore.cn/novatrain_ccr/app-c270075cf2cb454bafa3a15edd388fed-5cf4884dbc-pnwng:ryh-job-20250611142728
     training_framework=pytorch
     worker_nodes=1
     if [ "$aec2_name" = "novatrain-h100" ]; then
