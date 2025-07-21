@@ -5,11 +5,11 @@ model:
   # the path of the model to be fine-tuned
   name: /mnt/lustre/magpie/Qwen/Qwen3-8B
   # the path to save the fine-tuned model
-  output_dir: /mnt/lustre/ryh_projects/Montessori-Instruct/Qwen3-8B-sft-student-random10000
+  output_dir: /mnt/lustre/ryh_projects/Montessori-Instruct/Qwen3-8B-sft-student-top10000
 
 data:
   # the path of the dataset for fine-tuning
-  name: /mnt/lustre/data/OpenCodeInstruct/random10000_bigcode.jsonl
+  name: /mnt/lustre/data/OpenCodeInstruct/top10000_negative_bigcode.jsonl
   train_test_split: 0.05
   seed: 42
   max_length: 2048

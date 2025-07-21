@@ -1,0 +1,31 @@
+{
+  "pass@1": 0.4201754385964912,
+  "model": "Qwen3-8B-sft-student-top10000--main",
+  "split": "instruct",
+  "subset": "full",
+  "calibrated": true,
+  "gt_pass_rate": 0.9815789473684211,
+  "failed_tasks": [
+    "BigCodeBench/220",
+    "BigCodeBench/289",
+    "BigCodeBench/418",
+    "BigCodeBench/417",
+    "BigCodeBench/419",
+    "BigCodeBench/812",
+    "BigCodeBench/832",
+    "BigCodeBench/996",
+    "BigCodeBench/332",
+    "BigCodeBench/376",
+    "BigCodeBench/635",
+    "BigCodeBench/334",
+    "BigCodeBench/633",
+    "BigCodeBench/849",
+    "BigCodeBench/1109",
+    "BigCodeBench/940",
+    "BigCodeBench/383",
+    "BigCodeBench/808",
+    "BigCodeBench/205",
+    "BigCodeBench/314",
+    "BigCodeBench/363"
+  ]
+}
